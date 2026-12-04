@@ -29,6 +29,9 @@ $PY tools/leaktest.py [--steps 240] [--save]    # end-to-end leak test (GPU, ~1 
   mode" and is about 3× slower.
 - **Port:** 8765 is taken by another local app, so the MJPEG sink uses 8791.
 - **No sudo:** the session has none. v4l2loopback needs `setup_virtualcam.sh`, run by the user.
+- **Browser source page:** the page at `/` is an MJPEG `<img>` plus an ES5 script that polls
+  `/boot` and reloads the page when the server restarts. Otherwise `<img>` freezes on its last
+  frame. A fetch/canvas page rendered black in OBS 30.2's CEF, so keep the `<img>`.
 - **Hotkeys:** pynput's `GlobalHotKeys` ignores injected (XTest) keys. `tests/test_hotkeys.py`
   feeds events to the listener's `_on_press` / `_on_release` instead.
 
@@ -76,8 +79,14 @@ on the same row are also matched joined, and every box in a matching run is cove
 **Covers** (`compose.py` and `pipeline._rects_for`) apply to:
 - PII lines
 - `cover_all_text`
-- unreadable lines: score below `cover_unreadable_below`, or too few characters for the box
-  width. This is what covers Urdu, which the `ch` rec model can't read.
+- Urdu lines (`Analyzer._second_script`):
+  - A line is "unreadable" if its main-OCR score is below `cover_unreadable_below`, or it has too
+    few characters for its box.
+  - Unreadable lines get a second read with the Arabic PP-OCRv5 rec model.
+  - The line is covered only if that read finds 2 or more Arabic-script letters at confidence
+    0.5 or above. Icons read as zero Arabic letters.
+  - The model writes text in visual order, so it is reversed before denylist matching.
+    `pii._norm` folds Arabic and Urdu letter variants (ى/ی, ك/ک, ه/ہ).
 - edge-clipped lines (text running off the left or right screen edge)
 - window-rule rectangles (`windows.py`, via Xlib; queried before and after each grab)
 - static regions

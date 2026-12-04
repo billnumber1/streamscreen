@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
@@ -25,9 +26,24 @@ class VirtualCamSink:
         self.cam.close()
 
 
-_PAGE = b"""<!doctype html><html><body style="margin:0;background:#000;overflow:hidden">
-<img src="/stream.mjpg" style="width:100vw;height:100vh;object-fit:contain;display:block">
-</body></html>"""
+# MJPEG <img> (renders in every browser, incl. OBS's CEF). An <img> stream freezes on its last
+# frame when the server restarts, so a tiny script polls /boot and reloads the page when the
+# server's boot id changes or the stream errors. The video itself needs no script.
+BOOT_ID = str(time.time_ns())
+_PAGE = ("""<!doctype html><html><body style="margin:0;background:#000;overflow:hidden">
+<img id="v" src="/stream.mjpg" style="width:100vw;height:100vh;object-fit:contain;display:block">
+<script>
+var BOOT = "%s";
+function reload() { setTimeout(function () { location.reload(); }, 500); }
+document.getElementById("v").onerror = reload;
+setInterval(function () {
+  var x = new XMLHttpRequest();
+  x.open("GET", "/boot?" + Date.now());
+  x.timeout = 1500;
+  x.onload = function () { if (x.status === 200 && x.responseText !== BOOT) reload(); };
+  x.send();
+}, 2000);
+</script></body></html>""" % BOOT_ID).encode()
 
 
 class MJPEGSink:
@@ -47,8 +63,26 @@ class MJPEGSink:
                 pass
 
             def do_GET(self):
-                if self.path in ("/", "/index.html"):
+                if self.path.split("?")[0] in ("/", "/index.html"):
                     self._send(200, "text/html", _PAGE)
+                elif self.path.startswith("/boot"):
+                    self._send(200, "text/plain", BOOT_ID.encode())
+                elif self.path.startswith("/next.jpg"):
+                    # long-poll: wait (<= 2 s) for a frame newer than ?after=N
+                    try:
+                        after = int(self.path.split("after=", 1)[1].split("&")[0])
+                    except (IndexError, ValueError):
+                        after = -1
+                    with sink.cond:
+                        sink.cond.wait_for(lambda: sink.jpg is not None and sink.seq != after, timeout=2)
+                        seq, data = sink.seq, sink.jpg
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Seq", str(seq))
+                    self.send_header("Content-Length", str(len(data or b"")))
+                    self.end_headers()
+                    self.wfile.write(data or b"")
                 elif self.path.startswith("/frame.jpg"):
                     with sink.cond:
                         sink.cond.wait_for(lambda: sink.jpg is not None, timeout=5)

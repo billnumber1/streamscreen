@@ -62,3 +62,10 @@ def test_safe(t):
 def test_unknown_detector():
     with pytest.raises(ValueError):
         PIIMatcher(detectors=["nope"])
+
+
+def test_urdu_denylist_tolerates_arabic_letter_forms():
+    m = PIIMatcher(denylist=["محمد علی", "کراچی"])
+    assert m.reasons("محمد على")      # Arabic alef maksura for Urdu yeh
+    assert m.reasons("كراچی")          # Arabic kaf for Urdu kaf
+    assert not m.reasons("لاہور")

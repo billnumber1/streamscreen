@@ -43,7 +43,8 @@ def build(cfg: dict, source=None, with_windows: bool = True):
         ids = system_identity()
         cfg["pii"]["denylist"] = list(cfg["pii"].get("denylist") or []) + ids
         log.info("denylist: +%d terms from this account (username/hostname/full name)", len(ids))
-    an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"])
+    an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"],
+                  unreadable_below=float(cfg["safety"].get("cover_unreadable_below") or 0))
     win = None
     if with_windows and hasattr(src, "mon"):
         from .windows import WindowWatcher

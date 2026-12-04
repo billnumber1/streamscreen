@@ -87,3 +87,35 @@ def test_split_line_is_joined_for_pii():
              Line((100, 60, 300, 80), "unrelated line", 0.9)]
     out = an._classify(lines)
     assert out[0].reasons and out[1].reasons and not out[2].reasons
+
+
+class ArabicOCR:
+    """Main OCR returns nothing useful; read_arabic answers per box from a lookup."""
+
+    def __init__(self, answers):
+        self.answers = answers
+
+    def __call__(self, img):
+        return []
+
+    def read_arabic(self, img, boxes):
+        return [self.answers[b] for b in boxes]
+
+
+def test_unreadable_icon_left_alone_but_urdu_covered():
+    icon, urdu, named = (10, 10, 30, 30), (100, 10, 220, 34), (300, 10, 400, 34)
+    ocr = ArabicOCR({icon: ("", 0.0), urdu: ("ناخ ىلع دمحم", 0.95), named: ("ىلع", 0.9)})
+    an = Analyzer(ocr, PIIMatcher(denylist=["علی"]), unreadable_below=0.6)
+    lines = [Line(icon, "⑤", 0.4), Line(urdu, "", 0.0), Line(named, "", 0.0)]
+    out = an._classify(lines, np.zeros((50, 500, 3), np.uint8))
+    assert out[0].reasons == []
+    assert "urdu" in out[1].reasons
+    assert "denylist" in out[2].reasons          # reversed visual order still matches
+
+
+def test_readable_latin_not_sent_to_second_reader():
+    box = (0, 0, 200, 20)
+    ocr = ArabicOCR({})  # would KeyError if asked
+    an = Analyzer(ocr, PIIMatcher(), unreadable_below=0.6)
+    out = an._classify([Line(box, "Settings Display Audio", 0.99)], np.zeros((50, 500, 3), np.uint8))
+    assert out[0].reasons == []

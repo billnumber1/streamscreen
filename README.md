@@ -47,8 +47,10 @@ cp config.example.yaml config.yaml   # then put YOUR name, address, usernames...
   match them. A chat message with no number or email in it also looks like ordinary text.
   Turn banners off while live:
   `gsettings set org.gnome.desktop.notifications show-banners false` (`true` restores them).
-- **Urdu / Arabic script.** The OCR reads only Latin and CJK text. Text it can't read is
-  covered by default (`safety.cover_unreadable_below`). That rule also blurs some icons.
+- **Urdu / Arabic script.** The main OCR reads Latin and CJK text. Anything it can't read gets
+  a second read with an Arabic-script model. Urdu text is covered, and icons are left alone.
+  Urdu names in your denylist are matched too. Text in other scripts (Hindi, Cyrillic, ...)
+  is not covered.
 - **Images.** Photos, ID cards and maps are not detected. Use window rules or `static_regions`.
 
 ## Commands

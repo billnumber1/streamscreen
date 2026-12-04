@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .ocr import Line
+from .ocr import ARABIC_SCRIPT, Line
 from .pii import PIIMatcher
 
 Rect = tuple[int, int, int, int]
@@ -69,6 +69,7 @@ class Analyzer:
     merge_gap: int = 48
     full_frame_ratio: float = 0.6
     sep: int = 16                    # blank rows between stacked bands
+    unreadable_below: float = 0.6    # main-OCR confidence under which a 2nd (Arabic) read runs
     prev: np.ndarray | None = None
     cache: list[CachedLine] = field(default_factory=list)
 
@@ -122,10 +123,35 @@ class Analyzer:
                     break
         return out
 
-    def _classify(self, lines: list[Line]) -> list[CachedLine]:
+    def _unreadable(self, l) -> bool:
+        if not self.unreadable_below:
+            return False
+        bw, bh = l.box[2] - l.box[0], l.box[3] - l.box[1]
+        sparse = bw > 1.5 * bh and len(l.text.strip()) < 0.25 * bw / (0.6 * max(bh, 1))
+        return l.score < self.unreadable_below or sparse
+
+    def _second_script(self, frame, out: list[CachedLine]) -> None:
+        """Lines the main OCR can't read get a second read with the Arabic-script model.
+        Urdu/Arabic text is covered (and checked against the denylist); icons, which read as
+        no Arabic letters at all, are left alone."""
+        read = getattr(self.ocr, "read_arabic", None)
+        if read is None or frame is None:
+            return
+        cand = [ln for ln in out if not ln.reasons and self._unreadable(ln)]
+        if not cand:
+            return
+        for ln, (txt, sc) in zip(cand, read(frame, [ln.box for ln in cand])):
+            if len(ARABIC_SCRIPT.findall(txt)) >= 2 and sc >= 0.5:
+                # the model emits visual (left-to-right) order; logical order is reversed
+                deny = self.matcher.reasons(txt) or self.matcher.reasons(txt[::-1])
+                ln.reasons = ["urdu"] + deny
+                ln.text = txt[::-1]
+
+    def _classify(self, lines: list[Line], frame: np.ndarray | None = None) -> list[CachedLine]:
         """Per-box verdicts, plus row verdicts: the detector may split one line into several
         boxes ("+92 300" | "7654321"), so boxes on the same text row are also checked joined."""
         out = [CachedLine(l.box, l.text, l.score, self.matcher.reasons(l.text)) for l in lines]
+        self._second_script(frame, out)
         rows: list[list[int]] = []
         for i in sorted(range(len(out)), key=lambda i: (out[i].box[1], out[i].box[0])):
             b = out[i].box
@@ -150,10 +176,19 @@ class Analyzer:
                         run.append(i)
                         continue
                 if len(run) > 1:
+                    memo: dict[tuple[int, int], list[str]] = {}
+
+                    def span(a, b):  # reasons of boxes run[a..b] joined
+                        if (a, b) not in memo:
+                            memo[(a, b)] = (out[run[a]].reasons if a == b else
+                                            self.matcher.reasons(" ".join(out[k].text for k in run[a:b + 1])))
+                        return memo[(a, b)]
                     for a in range(len(run)):
                         for b in range(a + 1, len(run)):
-                            r = self.matcher.reasons(" ".join(out[k].text for k in run[a:b + 1]))
-                            if r:
+                            r = span(a, b)
+                            # only minimal spans: dropping either end box must lose the match,
+                            # so an icon or word next to a sensitive one isn't covered with it
+                            if r and not span(a + 1, b) and not span(a, b - 1):
                                 for k in run[a:b + 1]:
                                     if not out[k].reasons:
                                         out[k].reasons = ["row:" + r[0]]
@@ -171,7 +206,7 @@ class Analyzer:
             t1 = time.perf_counter()
             new = self._ocr_bands(frame, bands)
             ocr_ms = (time.perf_counter() - t1) * 1000
-            keep += self._classify(new)
+            keep += self._classify(new, frame)
             self.cache = keep
             self.prev = frame.copy()
         return Analysis(list(self.cache), bands, ocr_ms, (time.perf_counter() - t0) * 1000)

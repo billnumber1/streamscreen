@@ -60,7 +60,6 @@ class Pipeline:
         self._grabs = 0
         s = cfg["safety"]
         self.style, self.pad = s["style"], s["pad"]
-        self.unreadable = float(s.get("cover_unreadable_below") or 0)
         self.cover_all_text = bool(s.get("cover_all_text"))
         self.edge_clipped = bool(s.get("cover_edge_clipped", True))
         self.static = [tuple(r) for r in (cfg.get("static_regions") or [])]
@@ -81,16 +80,8 @@ class Pipeline:
     def _rects_for(self, lines, w: int, h: int) -> list:
         def clipped(b):  # text running off the screen edge: its hidden part is unknown
             return b[0] <= 2 or b[2] >= w - 2
-        def unreadable(l):
-            # text the OCR can't read (non-Latin scripts such as Urdu, odd fonts): low
-            # confidence, or far fewer characters than a box that wide should hold
-            if not self.unreadable:
-                return False
-            bw, bh = l.box[2] - l.box[0], l.box[3] - l.box[1]
-            sparse = bw > 1.5 * bh and len(l.text.strip()) < 0.25 * bw / (0.6 * max(bh, 1))
-            return l.score < self.unreadable or sparse
         return [l.box for l in lines
-                if l.reasons or self.cover_all_text or unreadable(l)
+                if l.reasons or self.cover_all_text
                 or (self.edge_clipped and clipped(l.box))]
 
     def _capture(self):

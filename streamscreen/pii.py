@@ -104,8 +104,16 @@ DETECTORS: dict[str, list[tuple[re.Pattern, object]]] = {
 }
 
 
+# Arabic-script letter variants -> one form (Arabic vs Urdu yeh/kaf/heh, hamza seats), so a
+# denylisted Urdu name matches what the Arabic-script OCR model writes
+_AR_FOLD = str.maketrans({"ى": "ی", "ي": "ی", "ئ": "ی", "ے": "ی", "ۓ": "ی",
+                          "ك": "ک", "ه": "ہ", "ھ": "ہ", "ة": "ہ", "ۀ": "ہ",
+                          "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ؤ": "و"})
+_AR_MARKS = re.compile(r"[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]")  # diacritics, tatweel
+
+
 def _norm(s: str) -> str:
-    s = s.lower()
+    s = _AR_MARKS.sub("", s.translate(_AR_FOLD)).lower()
     s = re.sub(r"[^0-9a-z@.À-￿]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 

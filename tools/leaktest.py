@@ -69,6 +69,7 @@ class SyntheticDesktop:
         self.fonts = {}
         self.step = 0
         self.raw: list[np.ndarray] = []
+        self.icon_truth: list = []
         self.truth: list[list[tuple[tuple[int, int, int, int], str]]] = []
         doc = []
         self.sizes = [self.rng.choice([12, 13, 15, 17, 20]) for _ in range(60)]
@@ -141,6 +142,24 @@ class SyntheticDesktop:
             items.append(Item(990, y, t, size, 1, True))
         return items
 
+    def icons(self, d) -> list[tuple[int, int, int, int]]:
+        """Non-text UI glyphs (close buttons, tray/dock icons). They must NOT be covered."""
+        boxes = []
+        for i, x in enumerate((1700, 1740, 1780, 1820, 1860)):        # tray
+            d.ellipse((x, 6, x + 18, 24), outline=(220, 220, 220), width=2)
+            if i % 2:
+                d.line((x + 5, 15, x + 13, 15), fill=(220, 220, 220), width=2)
+            boxes.append((x, 6, x + 19, 25))
+        for j, y in enumerate((300, 360, 420)):                        # dock-like icons
+            d.rounded_rectangle((20, y, 52, y + 32), 6, fill=(60 + 50 * j, 120, 200 - 40 * j))
+            d.rectangle((28, y + 8, 44, y + 24), outline=(255, 255, 255), width=2)
+            boxes.append((20, y, 53, y + 33))
+        for x in (930, 1180):                                          # tab close "x"
+            d.line((x, 1050, x + 10, 1060), fill=(120, 120, 120), width=2)
+            d.line((x + 10, 1050, x, 1060), fill=(120, 120, 120), width=2)
+            boxes.append((x - 1, 1049, x + 12, 1062))
+        return boxes
+
     def render(self, s: int):
         darkmode = (s // 60) % 2 == 1
         bg, fg = ((30, 31, 34), (215, 218, 222)) if darkmode else ((250, 250, 250), (20, 20, 20))
@@ -153,6 +172,7 @@ class SyntheticDesktop:
             x = max(W - 40 * int(s - self.steps * 0.7), W - 520)
             d.rounded_rectangle((x, 925, x + 500, 1005), 10, fill=(30, 30, 36))
         truth = []
+        self.icon_boxes = self.icons(d)
         items = self.items(s) + self.terminal(d, s)
         for j, u in enumerate(URDU):   # Urdu text: the OCR can't read it, it must be covered
             ux, uy = 1000 + j * 420, 725
@@ -180,6 +200,7 @@ class SyntheticDesktop:
         f, t = self.render(s)
         self.raw.append(f)
         self.truth.append(t)
+        self.icon_truth.append(self.icon_boxes)
         self.step += 1
         return f.copy()
 
@@ -228,7 +249,8 @@ def main():
     src = SyntheticDesktop(a.steps)
     ocr = OCR(True, rec_model=a.rec_model)
     ocr.warmup(W, H)
-    an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"])
+    an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"],
+                  unreadable_below=float(cfg["safety"].get("cover_unreadable_below") or 0))
     sink = RecordingSink()
     pipe = Pipeline(src, an, [sink], cfg, None, lockstep=not a.threaded)
     frames = []
@@ -261,6 +283,16 @@ def main():
     for (t, n) in Counter(t for _, t, _ in leaks_px).most_common():
         ex = [x for x in leaks_px if x[1] == t][:3]
         print(f"    {n:4d}x {t!r}  e.g. {ex}")
+
+    # over-covering: icons should stay visible (not a leak; reported, fails above 5%)
+    ic_total = ic_cov = 0
+    for sf, _ in frames:
+        raw = src.raw[sf.seq]
+        for (x0, y0, x1, y1) in src.icon_truth[sf.seq]:
+            ic_total += 1
+            diff = np.abs(raw[y0:y1, x0:x1].astype(int) - sf.img[y0:y1, x0:x1].astype(int)).sum(2)
+            ic_cov += (diff > 40).mean() > 0.3
+    print(f"[icons] covered {ic_cov}/{ic_total} icon instances ({100 * ic_cov / max(ic_total, 1):.1f}%)")
 
     # 3. independent OCR: rapidocr's own pipeline (different pre/post-processing, other rec
     #    model, 1.5x upscale) on the full output frame
@@ -303,7 +335,7 @@ def main():
         for sf, _ in frames[::10]:
             cv2.imwrite(str(d / f"{sf.seq:04d}_out.png"), sf.img)
             cv2.imwrite(str(d / f"{sf.seq:04d}_raw.png"), src.raw[sf.seq])
-    ok = not rogue and not leaks_px and not ocr_leaks and seen > 0
+    ok = not rogue and not leaks_px and not ocr_leaks and seen > 0 and ic_cov <= 0.05 * ic_total
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1
 

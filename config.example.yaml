@@ -17,9 +17,9 @@ safety:
   # of a solid fill-in (also unrecoverable, looks nicer).
   style: blur
   pad: 6                # px added around every sensitive text box
-  # Cover text the OCR can't read reliably: confidence below this, or far too few characters
-  # for the box size. The OCR reads Latin/CJK only, so this is what covers Urdu/Arabic text
-  # (names, addresses in Urdu). Also blurs some icons. 0 disables (NOT recommended).
+  # Lines the main OCR can't read (confidence below this, or too few characters for the box)
+  # get a second read with an Arabic-script model. If that finds Urdu/Arabic text, the line is
+  # covered; icons and other non-text are left alone. 0 disables (Urdu would NOT be covered).
   cover_unreadable_below: 0.6
   # Cover text lines that run into the left/right screen edge (sliding notifications,
   # half-visible windows): the hidden rest of the line can't be checked.
