@@ -41,6 +41,9 @@ pii:
   denylist:
     - "Jane Placeholder"
     - "123 Example Street"
+  # Also add this computer's login name, hostname and the account's full name (read at
+  # runtime, never saved). They appear in shell prompts and /home/<user>/ paths.
+  include_system_identity: true
   fuzzy_threshold: 88   # 0-100, lower = more aggressive fuzzy matching of denylist
   # Extra regexes (Python syntax, case-insensitive) that mark a line sensitive.
   extra_patterns: []

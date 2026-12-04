@@ -12,6 +12,23 @@ from . import config as config_mod
 log = logging.getLogger("streamscreen")
 
 
+def system_identity() -> list[str]:
+    """Login name, hostname and the account's full name: they show up in shell prompts and
+    /home/<user>/ paths. Read at runtime only, never written anywhere."""
+    import getpass
+    import os
+    import pwd
+    import socket
+    out = [getpass.getuser(), socket.gethostname()]
+    try:
+        gecos = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+        if gecos:
+            out.append(gecos)
+    except KeyError:
+        pass
+    return [t for t in dict.fromkeys(out) if t and len(t) >= 3]
+
+
 def build(cfg: dict, source=None, with_windows: bool = True):
     from .analyzer import Analyzer
     from .ocr import OCR
@@ -22,6 +39,10 @@ def build(cfg: dict, source=None, with_windows: bool = True):
     ocr = OCR(cfg["ocr"]["use_cuda"], cfg["ocr"].get("upscale", 1.0), cfg["ocr"].get("rec_model", "small"))
     log.info("OCR on %s; warming up...", "GPU" if ocr.on_gpu else "CPU")
     ocr.warmup(*src.size)
+    if cfg["pii"].get("include_system_identity", True):
+        ids = system_identity()
+        cfg["pii"]["denylist"] = list(cfg["pii"].get("denylist") or []) + ids
+        log.info("denylist: +%d terms from this account (username/hostname/full name)", len(ids))
     an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"])
     win = None
     if with_windows and hasattr(src, "mon"):
