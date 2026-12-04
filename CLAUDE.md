@@ -29,6 +29,8 @@ $PY tools/leaktest.py [--steps 240] [--save]    # end-to-end leak test (GPU, ~1 
   mode" and is about 3× slower.
 - **Port:** 8765 is taken by another local app, so the MJPEG sink uses 8791.
 - **No sudo:** the session has none. v4l2loopback needs `setup_virtualcam.sh`, run by the user.
+- **Hotkeys:** pynput's `GlobalHotKeys` ignores injected (XTest) keys. `tests/test_hotkeys.py`
+  feeds events to the listener's `_on_press` / `_on_release` instead.
 
 ## Architecture (the parts that span files)
 
@@ -68,10 +70,14 @@ are cached in `~/.cache/streamscreen/`; delete that folder after changing `_wrap
   `partial_ratio`, each with and without spaces.
 - Email matching is deliberately loose: `x@y` without a TLD counts, to catch half-typed addresses.
 
+**Row joining** (`Analyzer._classify`): det can split one line into several boxes. Runs of boxes
+on the same row are also matched joined, and every box in a matching run is covered.
+
 **Covers** (`compose.py` and `pipeline._rects_for`) apply to:
 - PII lines
 - `cover_all_text`
-- low-confidence lines
+- unreadable lines: score below `cover_unreadable_below`, or too few characters for the box
+  width. This is what covers Urdu, which the `ch` rec model can't read.
 - edge-clipped lines (text running off the left or right screen edge)
 - window-rule rectangles (`windows.py`, via Xlib; queried before and after each grab)
 - static regions
@@ -93,8 +99,12 @@ It plays a scripted synthetic desktop with fake PII:
 - a sliding notification
 - dark mode
 - 12–20 px fonts
+- a dense mono terminal at 16–17 px line spacing
+- Urdu lines
 
-It runs the real pipeline and checks three things:
+It runs the real pipeline in lockstep by default. `--threaded` uses the live capture thread
+instead; synthetic rendering is slow there, so fps and latency are not representative.
+It checks three things:
 1. **Structural:** every frame sent was a SafeFrame or a card.
 2. **Ink survival:** almost no glyph pixels of a PII string survive in the output.
 3. **Independent judge OCR:** rapidocr's own pipeline at 1.5× must read no PII in the output, and

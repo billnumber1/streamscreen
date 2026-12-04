@@ -39,7 +39,17 @@ cp config.example.yaml config.yaml   # then put YOUR name, address, usernames...
 ### Hotkeys
 
 - `Ctrl+Alt+B`: panic. Covers the whole screen.
-- `Ctrl+Alt+T`: cover all text.
+- `Ctrl+Alt+Y`: cover all text.
+
+### Gaps the OCR can't close
+
+- **Desktop notifications.** GNOME draws banners inside the shell, so window rules can't
+  match them. A chat message with no number or email in it also looks like ordinary text.
+  Turn banners off while live:
+  `gsettings set org.gnome.desktop.notifications show-banners false` (`true` restores them).
+- **Urdu / Arabic script.** The OCR reads only Latin and CJK text. Text it can't read is
+  covered by default (`safety.cover_unreadable_below`). That rule also blurs some icons.
+- **Images.** Photos, ID cards and maps are not detected. Use window rules or `static_regions`.
 
 ## Commands
 
