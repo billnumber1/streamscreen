@@ -30,6 +30,20 @@ def build(cfg: dict, source=None, with_windows: bool = True):
     return src, an, win
 
 
+def start_hotkeys(cfg, pipe):
+    try:
+        from pynput import keyboard
+        hk = cfg["hotkeys"]
+        listener = keyboard.GlobalHotKeys({hk["panic"]: pipe.toggle_panic,
+                                           hk["cover_all_text"]: pipe.toggle_cover_all_text})
+        listener.start()
+        log.info("hotkeys: panic %s, cover-all-text %s", hk["panic"], hk["cover_all_text"])
+        return listener
+    except Exception as e:
+        log.warning("global hotkeys unavailable: %s", e)
+        return None
+
+
 def cmd_run(cfg):
     from .pipeline import Pipeline
     from .sinks import make_sinks
@@ -37,14 +51,7 @@ def cmd_run(cfg):
     src, an, win = build(cfg)
     pipe = Pipeline(src, an, make_sinks(cfg, *src.size), cfg, win)
     pipe.start()
-    try:
-        from pynput import keyboard
-        hk = cfg["hotkeys"]
-        keyboard.GlobalHotKeys({hk["panic"]: pipe.toggle_panic,
-                                hk["cover_all_text"]: pipe.toggle_cover_all_text}).start()
-        log.info("hotkeys: panic %s, cover-all-text %s", hk["panic"], hk["cover_all_text"])
-    except Exception as e:
-        log.warning("global hotkeys unavailable: %s", e)
+    start_hotkeys(cfg, pipe)
     log.info("running on monitor %s %dx%d (config %s). Ctrl+C to stop.",
              cfg["capture"]["monitor"], *src.size, cfg["_source"])
     done = threading.Event()

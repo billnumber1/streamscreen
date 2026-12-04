@@ -79,3 +79,11 @@ def test_any_pixel_change_marks_dirty():
     g = f.copy()
     g[399, 599, 2] ^= 1  # least-significant bit of one channel of one pixel
     assert an.dirty_bands(g) != []
+
+
+def test_split_line_is_joined_for_pii():
+    an = Analyzer(lambda img: [], PIIMatcher())
+    lines = [Line((100, 10, 180, 30), "call +92 300", 0.9), Line((200, 10, 280, 30), "7654321", 0.9),
+             Line((100, 60, 300, 80), "unrelated line", 0.9)]
+    out = an._classify(lines)
+    assert out[0].reasons and out[1].reasons and not out[2].reasons

@@ -17,9 +17,10 @@ safety:
   # of a solid fill-in (also unrecoverable, looks nicer).
   style: blur
   pad: 6                # px added around every sensitive text box
-  # Cover every recognised line whose OCR confidence is below this (text the OCR could
-  # not read reliably might be PII). 0 disables.
-  cover_unreadable_below: 0.0
+  # Cover text the OCR can't read reliably: confidence below this, or far too few characters
+  # for the box size. The OCR reads Latin/CJK only, so this is what covers Urdu/Arabic text
+  # (names, addresses in Urdu). Also blurs some icons. 0 disables (NOT recommended).
+  cover_unreadable_below: 0.6
   # Cover text lines that run into the left/right screen edge (sliding notifications,
   # half-visible windows): the hidden rest of the line can't be checked.
   cover_edge_clipped: true
@@ -28,7 +29,7 @@ safety:
 
 hotkeys:
   panic: "<ctrl>+<alt>+b"          # toggle: cover the whole screen
-  cover_all_text: "<ctrl>+<alt>+t" # toggle: cover all detected text
+  cover_all_text: "<ctrl>+<alt>+y" # toggle: cover all detected text (not ctrl+alt+t: GNOME terminal)
 
 pii:
   # Built-in detectors. Remove any you don't want.

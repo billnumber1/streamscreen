@@ -81,8 +81,16 @@ class Pipeline:
     def _rects_for(self, lines, w: int, h: int) -> list:
         def clipped(b):  # text running off the screen edge: its hidden part is unknown
             return b[0] <= 2 or b[2] >= w - 2
+        def unreadable(l):
+            # text the OCR can't read (non-Latin scripts such as Urdu, odd fonts): low
+            # confidence, or far fewer characters than a box that wide should hold
+            if not self.unreadable:
+                return False
+            bw, bh = l.box[2] - l.box[0], l.box[3] - l.box[1]
+            sparse = bw > 1.5 * bh and len(l.text.strip()) < 0.25 * bw / (0.6 * max(bh, 1))
+            return l.score < self.unreadable or sparse
         return [l.box for l in lines
-                if l.reasons or self.cover_all_text or (self.unreadable and l.score < self.unreadable)
+                if l.reasons or self.cover_all_text or unreadable(l)
                 or (self.edge_clipped and clipped(l.box))]
 
     def _capture(self):
@@ -197,7 +205,9 @@ class Pipeline:
             st = self.stats
             o, t = st["ocr_ms"], st["total_ms"]
             st["ocr_ms"], st["total_ms"] = [], []
-            lag = (time.time() - self._safe.captured_at) * 1000 if self._safe else float("nan")
+            with self._lock:
+                safe = self._safe
+            lag = (time.time() - safe.captured_at) * 1000 if safe else float("nan")
             log.info("analyzed %.1f fps | OCR runs %d (avg %.0f ms, max %.0f ms) | covers %d | "
                      "output lag %.0f ms%s%s",
                      st["analyses"] / every, len(o), np.mean(o) if o else 0, max(o) if o else 0,

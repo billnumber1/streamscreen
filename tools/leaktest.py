@@ -34,12 +34,15 @@ from streamscreen.pipeline import Pipeline  # noqa: E402
 W, H = 1920, 1080
 FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"]
+         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+         "/usr/share/fonts/truetype/freefont/FreeSerif.ttf"]       # 3: has Urdu glyphs
 
 DENY = ["Jane Placeholder", "742 Evergreen Terrace", "Springfieldia"]
 PII = ["jane.placeholder@gmail.com", "+92 300 7654321", "(555) 867-5309", "198.51.100.77",
        "sk-proj-Qw3rTy8uIoP9aSdF1gHjK", "4111 1111 1111 1111", "35202-1234567-1",
        "Jane Placeholder", "742 Evergreen Terrace", "Springfieldia", "33.6844, 73.0479"]
+URDU = ["محمد علی خان", "مکان نمبر 12 گلبرگ لاہور"]   # fake Urdu name / address
+TERM_COLORS = [(200, 200, 200), (110, 200, 110), (90, 180, 220), (220, 200, 90), (110, 110, 115)]
 FILLER = ["def analyze(self, frame):", "return [l for l in lines if l.ok]", "Loading assets 45%",
           "Build finished in 2.3s", "Settings  Display  Audio", "The quick brown fox jumps",
           "npm run dev -- --port 3000", "import numpy as np", "Welcome back to the stream!",
@@ -76,6 +79,16 @@ class SyntheticDesktop:
             else:
                 doc.append((self.rng.choice(FILLER), False))
         self.doc = doc
+        term = []
+        for i in range(120):
+            if i % 7 == 0:
+                t = "jane@laptop:~/proj$ " + self.rng.choice(["ls -la", "git status", "make"])
+            elif self.rng.random() < 0.3:
+                t = f"[{i:04d}] {self.rng.choice(FILLER)} {self.rng.choice(PII)}"
+            else:
+                t = f"[{i:04d}] {self.rng.choice(FILLER)}"
+            term.append((t, self.rng.choice(TERM_COLORS)))
+        self.term = term
 
     def font(self, i, size):
         k = (i, size)
@@ -112,6 +125,22 @@ class SyntheticDesktop:
         out[-1].pii = out[-1].text in PII
         return out
 
+    def terminal(self, d, s):
+        """Dense log panel: mono 13px@16px / 14px@17px, syntax colours, one low-contrast colour."""
+        size, step = (13, 16) if s < self.steps // 2 else (14, 17)
+        f = self.font(1, size)
+        d.rectangle((980, 50, 1900, 700), fill=(24, 24, 28))
+        first = s // 3
+        items = []
+        for k in range(38):
+            t, col = self.term[(first + k) % len(self.term)]
+            y = 60 + k * step
+            if y > 680:
+                break
+            d.text((990, y), t, font=f, fill=col)
+            items.append(Item(990, y, t, size, 1, True))
+        return items
+
     def render(self, s: int):
         darkmode = (s // 60) % 2 == 1
         bg, fg = ((30, 31, 34), (215, 218, 222)) if darkmode else ((250, 250, 250), (20, 20, 20))
@@ -124,10 +153,17 @@ class SyntheticDesktop:
             x = max(W - 40 * int(s - self.steps * 0.7), W - 520)
             d.rounded_rectangle((x, 925, x + 500, 1005), 10, fill=(30, 30, 36))
         truth = []
-        for it in self.items(s):
+        items = self.items(s) + self.terminal(d, s)
+        for j, u in enumerate(URDU):   # Urdu text: the OCR can't read it, it must be covered
+            ux, uy = 1000 + j * 420, 725
+            d.text((ux, uy), u, font=self.font(3, 22), fill=fg, direction="rtl")
+            bb = d.textbbox((ux, uy), u, font=self.font(3, 22), direction="rtl")
+            truth.append((bb, u))
+        for it in items:
             f = self.font(it.font, it.size)
             dark = s > self.steps * 0.7 and it.y >= 930 and it.x >= W - 520
-            d.text((it.x, it.y), it.text, font=f, fill=(235, 235, 235) if dark else fg)
+            if it.x < 980 or it.y > 700:   # terminal items were drawn by terminal()
+                d.text((it.x, it.y), it.text, font=f, fill=(235, 235, 235) if dark else fg)
             if it.pii:
                 # ground truth = bbox of each PII substring that is visible
                 for p in PII + ["jane.placeholder@gm"]:
@@ -136,7 +172,7 @@ class SyntheticDesktop:
                         x0 = it.x + d.textlength(it.text[:j], font=f)
                         x1 = x0 + d.textlength(p, font=f)
                         bb = d.textbbox((it.x, it.y), it.text, font=f)
-                        truth.append(((int(x0), bb[1], int(np.ceil(x1)), bb[3]), p, dark or darkmode))
+                        truth.append(((int(x0), bb[1], int(np.ceil(x1)), bb[3]), p))
         return np.ascontiguousarray(np.asarray(img)[:, :, ::-1]), truth
 
     def grab(self) -> np.ndarray:
@@ -159,14 +195,20 @@ class RecordingSink:
         pass
 
 
-def ink_survival(raw, out, box, dark_bg):
-    x0, y0, x1, y1 = box
-    r = raw[y0:y1, x0:x1].astype(int).mean(2)
-    o = out[y0:y1, x0:x1].astype(int).mean(2)
-    ink = r > 160 if dark_bg else r < 100
+def ink_survival(raw, out, box):
+    """Fraction of glyph pixels (far from the local background colour) left unchanged."""
+    x0, y0, x1, y1 = [int(v) for v in box]
+    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W), min(y1, H)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    r = raw[y0:y1, x0:x1].astype(int)
+    o = out[y0:y1, x0:x1].astype(int)
+    border = np.concatenate([r[0], r[-1], r[:, 0], r[:, -1]])
+    bg = np.median(border, axis=0)
+    ink = np.abs(r - bg).sum(2) > 90
     if ink.sum() == 0:
         return 0.0
-    return float((np.abs(r - o)[ink] < 25).mean())
+    return float((np.abs(r - o).sum(2)[ink] < 40).mean())
 
 
 def main():
@@ -174,23 +216,25 @@ def main():
     ap.add_argument("--steps", type=int, default=240)
     ap.add_argument("--rec-model", default="small")
     ap.add_argument("--save", action="store_true", help="write leaktest_out/ frames")
+    ap.add_argument("--threaded", action="store_true",
+                    help="live-mode capture thread at 30 fps instead of lockstep (frames get skipped)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
     cfg = config_mod.load(config_mod.EXAMPLE)
     cfg["pii"]["denylist"] = DENY
     cfg["capture"]["draw_cursor"] = False
-    cfg["output"]["fps"] = 1000  # don't throttle the analysis loop in the test
+    cfg["output"]["fps"] = 30 if a.threaded else 1000
     src = SyntheticDesktop(a.steps)
     ocr = OCR(True, rec_model=a.rec_model)
     ocr.warmup(W, H)
     an = Analyzer(ocr, PIIMatcher.from_config(cfg), band_pad=cfg["ocr"]["band_pad"])
     sink = RecordingSink()
-    pipe = Pipeline(src, an, [sink], cfg, None, lockstep=True)
+    pipe = Pipeline(src, an, [sink], cfg, None, lockstep=not a.threaded)
     frames = []
     pipe.on_safe_frame = lambda sf: frames.append((sf, time.time()))
     pipe.start()
-    while len(frames) < a.steps and not pipe.error:
+    while (src.step if a.threaded else len(frames)) < a.steps and not pipe.error:
         time.sleep(0.05)
     pipe.stop()
     time.sleep(0.1)
@@ -207,8 +251,8 @@ def main():
     worst, leaks_px = 0.0, []
     for sf, _ in frames:
         raw, truth = src.raw[sf.seq], src.truth[sf.seq]
-        for box, text, dark in truth:
-            sv = ink_survival(raw, sf.img, box, dark)
+        for box, text in truth:
+            sv = ink_survival(raw, sf.img, box)
             worst = max(worst, sv)
             if sv > 0.10:
                 leaks_px.append((sf.seq, text, round(sv, 2)))

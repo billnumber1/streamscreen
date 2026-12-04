@@ -122,6 +122,45 @@ class Analyzer:
                     break
         return out
 
+    def _classify(self, lines: list[Line]) -> list[CachedLine]:
+        """Per-box verdicts, plus row verdicts: the detector may split one line into several
+        boxes ("+92 300" | "7654321"), so boxes on the same text row are also checked joined."""
+        out = [CachedLine(l.box, l.text, l.score, self.matcher.reasons(l.text)) for l in lines]
+        rows: list[list[int]] = []
+        for i in sorted(range(len(out)), key=lambda i: (out[i].box[1], out[i].box[0])):
+            b = out[i].box
+            for row in rows:
+                r = out[row[-1]].box
+                ov = min(b[3], r[3]) - max(b[1], r[1])
+                if ov > 0.5 * min(b[3] - b[1], r[3] - r[1]):
+                    row.append(i)
+                    break
+            else:
+                rows.append([i])
+        for row in rows:
+            if len(row) < 2:
+                continue
+            row.sort(key=lambda i: out[i].box[0])
+            # join neighbours, in runs separated by gaps < 4x line height
+            run = [row[0]]
+            for i in row[1:] + [None]:
+                if i is not None:
+                    prev, cur = out[run[-1]].box, out[i].box
+                    if cur[0] - prev[2] < 4 * max(cur[3] - cur[1], prev[3] - prev[1]):
+                        run.append(i)
+                        continue
+                if len(run) > 1:
+                    for a in range(len(run)):
+                        for b in range(a + 1, len(run)):
+                            r = self.matcher.reasons(" ".join(out[k].text for k in run[a:b + 1]))
+                            if r:
+                                for k in run[a:b + 1]:
+                                    if not out[k].reasons:
+                                        out[k].reasons = ["row:" + r[0]]
+                if i is not None:
+                    run = [i]
+        return out
+
     def analyze(self, frame: np.ndarray) -> Analysis:
         t0 = time.perf_counter()
         bands = self.dirty_bands(frame)
@@ -132,7 +171,7 @@ class Analyzer:
             t1 = time.perf_counter()
             new = self._ocr_bands(frame, bands)
             ocr_ms = (time.perf_counter() - t1) * 1000
-            keep += [CachedLine(l.box, l.text, l.score, self.matcher.reasons(l.text)) for l in new]
+            keep += self._classify(new)
             self.cache = keep
             self.prev = frame.copy()
         return Analysis(list(self.cache), bands, ocr_ms, (time.perf_counter() - t0) * 1000)
