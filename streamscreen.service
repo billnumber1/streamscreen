@@ -3,6 +3,7 @@ Description=StreamScreen PII filter for OBS
 After=graphical-session.target
 
 [Service]
+# adjust the path if you cloned somewhere else
 ExecStart=%h/streamscreen/run.sh run
 Restart=always
 RestartSec=2
