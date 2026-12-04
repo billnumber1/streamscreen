@@ -1,0 +1,12 @@
+[Unit]
+Description=StreamScreen PII filter for OBS
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/streamscreen/run.sh run
+Restart=always
+RestartSec=2
+Environment=DISPLAY=:0
+
+[Install]
+WantedBy=default.target

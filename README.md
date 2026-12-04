@@ -60,3 +60,12 @@ cp config.example.yaml config.yaml   # then put YOUR name, address, usernames...
 python -m pytest -q tests          # unit tests
 python tools/leaktest.py --save    # end-to-end leak test on a synthetic desktop
 ```
+
+### Always on (systemd user service)
+
+```bash
+cp streamscreen.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now streamscreen
+journalctl --user -u streamscreen -f     # logs; restart after editing config.yaml:
+systemctl --user restart streamscreen
+```
