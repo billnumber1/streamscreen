@@ -1,0 +1,13 @@
+onnxruntime-gpu[cuda,cudnn]>=1.32
+rapidocr>=3.10
+onnx
+opencv-python-headless
+numpy
+mss>=10
+python-xlib
+pynput
+pyvirtualcam
+pyyaml
+rapidfuzz
+pillow
+pytest

@@ -1,0 +1,64 @@
+# StreamScreen config. Copy to config.yaml (git-ignored) and fill in YOUR details.
+# config.yaml holds your personal strings — never commit it.
+
+capture:
+  monitor: 1            # mss monitor index (1 = first physical monitor). `python -m streamscreen monitors`
+  draw_cursor: true     # mss does not capture the cursor; draw a simple one
+
+output:
+  fps: 30
+  sinks: [mjpeg]        # any of: virtualcam, mjpeg
+  mjpeg_port: 8791      # OBS Browser Source -> http://127.0.0.1:8791/
+  jpeg_quality: 90
+  virtualcam_device: /dev/video10
+
+safety:
+  # How covered regions look. "solid" is unrecoverable. "blur" is a heavy blur on top
+  # of a solid fill-in (also unrecoverable, looks nicer).
+  style: blur
+  pad: 6                # px added around every sensitive text box
+  # Cover every recognised line whose OCR confidence is below this (text the OCR could
+  # not read reliably might be PII). 0 disables.
+  cover_unreadable_below: 0.0
+  # Cover text lines that run into the left/right screen edge (sliding notifications,
+  # half-visible windows): the hidden rest of the line can't be checked.
+  cover_edge_clipped: true
+  # Start with every piece of text covered (toggle with the hotkey).
+  cover_all_text: false
+
+hotkeys:
+  panic: "<ctrl>+<alt>+b"          # toggle: cover the whole screen
+  cover_all_text: "<ctrl>+<alt>+t" # toggle: cover all detected text
+
+pii:
+  # Built-in detectors. Remove any you don't want.
+  detectors: [email, phone, ipv4, ipv6, mac, credit_card, iban, ssn, api_key, jwt,
+              street_address, crypto_wallet, long_secret, coordinates]
+  # YOUR personal strings: real name, street, city, usernames on other platforms,
+  # phone numbers, school, workplace, family names, wifi name, etc.
+  # Matching is case-insensitive and tolerant of OCR mistakes.
+  denylist:
+    - "Jane Placeholder"
+    - "123 Example Street"
+  fuzzy_threshold: 88   # 0-100, lower = more aggressive fuzzy matching of denylist
+  # Extra regexes (Python syntax, case-insensitive) that mark a line sensitive.
+  extra_patterns: []
+
+windows:
+  # Windows whose WM_CLASS or title matches (case-insensitive regex) are covered
+  # entirely, whatever their content.
+  cover:
+    - class: "keepass|bitwarden|1password|seahorse|lastpass"
+    - class: "dunst|notify-osd|xfce4-notifyd|mako"   # desktop notifications
+    # - class: "thunderbird"
+    # - title: "WhatsApp|Signal|Gmail|Inbox"
+
+# Rectangles (monitor coordinates) that are always covered, e.g. a clock / tray area.
+static_regions: []
+#  - [1700, 1040, 1920, 1080]
+
+ocr:
+  use_cuda: true
+  rec_model: small      # small = most accurate; tiny = ~2x faster recognition
+  band_pad: 24          # vertical px added around changed areas before OCR
+  upscale: 1.0          # >1 helps tiny fonts, costs speed

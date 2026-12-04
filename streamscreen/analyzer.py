@@ -1,0 +1,138 @@
+"""Incremental, fail-closed text analysis.
+
+Invariant: a line verdict is only ever reused for pixels that are bit-identical to the
+pixels it was computed on. Any changed pixel row (plus padding, plus every cached line
+touching it) is re-OCR'd before the frame can be emitted.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .ocr import Line
+from .pii import PIIMatcher
+
+Rect = tuple[int, int, int, int]
+
+
+@dataclass
+class CachedLine:
+    box: Rect
+    text: str
+    score: float
+    reasons: list[str]
+
+
+@dataclass
+class Analysis:
+    lines: list[CachedLine]
+    bands: list[tuple[int, int]]
+    ocr_ms: float
+    total_ms: float
+
+
+def _row_runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """[start, end) runs of True in a 1-D bool array."""
+    if not mask.any():
+        return []
+    m = np.concatenate([[False], mask, [False]]).astype(np.int8)
+    d = np.diff(m)
+    return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
+
+
+def _changed_rows(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Exact per-row change mask (any bit of any pixel), compared 8 bytes at a time."""
+    h = a.shape[0]
+    ra, rb = a.reshape(h, -1), b.reshape(h, -1)
+    if ra.shape[1] % 8 == 0 and ra.flags.c_contiguous and rb.flags.c_contiguous:
+        ra, rb = ra.view(np.uint64), rb.view(np.uint64)
+    return (ra != rb).any(axis=1)
+
+
+def _merge(runs: list[tuple[int, int]], gap: int) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for a, b in sorted(runs):
+        if out and a <= out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+@dataclass
+class Analyzer:
+    ocr: object                      # callable(img) -> list[Line]
+    matcher: PIIMatcher
+    band_pad: int = 24
+    merge_gap: int = 48
+    full_frame_ratio: float = 0.6
+    sep: int = 16                    # blank rows between stacked bands
+    prev: np.ndarray | None = None
+    cache: list[CachedLine] = field(default_factory=list)
+
+    def reset(self):
+        self.prev, self.cache = None, []
+
+    def dirty_bands(self, frame: np.ndarray) -> list[tuple[int, int]]:
+        h = frame.shape[0]
+        if self.prev is None or self.prev.shape != frame.shape:
+            return [(0, h)]
+        rows = _changed_rows(frame, self.prev)
+        runs = [(max(a - self.band_pad, 0), min(b + self.band_pad, h)) for a, b in _row_runs(rows)]
+        bands = _merge(runs, self.merge_gap)
+        # grow bands until no cached line straddles a band edge
+        changed = True
+        while changed and bands:
+            changed = False
+            for ln in self.cache:
+                y0, y1 = ln.box[1], ln.box[3]
+                for i, (a, b) in enumerate(bands):
+                    if y0 < b and y1 > a and (y0 < a or y1 > b):
+                        bands[i] = (max(min(a, y0 - self.band_pad), 0), min(max(b, y1 + self.band_pad), h))
+                        changed = True
+            if changed:
+                bands = _merge(bands, self.merge_gap)
+        if sum(b - a for a, b in bands) > self.full_frame_ratio * h:
+            return [(0, h)]
+        return bands
+
+    def _ocr_bands(self, frame: np.ndarray, bands: list[tuple[int, int]]) -> list[Line]:
+        if len(bands) == 1:
+            a, _ = bands[0]
+            return [Line((x0, y0 + a, x1, y1 + a), t, s)
+                    for (x0, y0, x1, y1), t, s in ((l.box, l.text, l.score) for l in self.ocr(frame[a:bands[0][1]]))]
+        # stack bands vertically so the GPU sees one image (one det pass)
+        w = frame.shape[1]
+        parts, offs, y = [], [], 0
+        blank = np.full((self.sep, w, 3), 255, np.uint8)
+        for a, b in bands:
+            offs.append((y, y + b - a, a))
+            parts += [frame[a:b], blank]
+            y += b - a + self.sep
+        stacked = np.ascontiguousarray(np.concatenate(parts[:-1]))
+        out = []
+        for l in self.ocr(stacked):
+            cy = (l.box[1] + l.box[3]) / 2
+            for s0, s1, a in offs:
+                if s0 - self.sep <= cy < s1 + self.sep:
+                    x0, y0, x1, y1 = l.box
+                    out.append(Line((x0, max(y0 - s0, 0) + a, x1, min(y1 - s0, s1 - s0) + a), l.text, l.score))
+                    break
+        return out
+
+    def analyze(self, frame: np.ndarray) -> Analysis:
+        t0 = time.perf_counter()
+        bands = self.dirty_bands(frame)
+        ocr_ms = 0.0
+        if bands:
+            keep = [ln for ln in self.cache
+                    if not any(ln.box[1] < b and ln.box[3] > a for a, b in bands)]
+            t1 = time.perf_counter()
+            new = self._ocr_bands(frame, bands)
+            ocr_ms = (time.perf_counter() - t1) * 1000
+            keep += [CachedLine(l.box, l.text, l.score, self.matcher.reasons(l.text)) for l in new]
+            self.cache = keep
+            self.prev = frame.copy()
+        return Analysis(list(self.cache), bands, ocr_ms, (time.perf_counter() - t0) * 1000)

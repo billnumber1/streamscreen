@@ -1,0 +1,6 @@
+config.yaml
+check_output.png
+leaktest_out/
+__pycache__/
+*.pyc
+.pytest_cache/
